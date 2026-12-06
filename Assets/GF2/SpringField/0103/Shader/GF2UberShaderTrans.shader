@@ -22,6 +22,7 @@ Shader "GF2/GF2UberShaderTrans"
         _EmissiveIntensity("_EmissiveIntensity",Float)=0
         _FinalTint("_FinalTint",Color)="white"{}
         _GFFrameStateColor("_GFFrameStateColor",Color)="white"{}
+        _GFFrameStateEnable("_GFFrameStateEnable",Float)=0
 
     }
     SubShader
@@ -85,6 +86,10 @@ Shader "GF2/GF2UberShaderTrans"
                 float fog:TEXCOORD5;
                 float eyeShift:TEXCOORD6;
                 float2 uv2:TEXCOORD7;
+                #ifdef GF_TRANSPARENT
+                float frameStateWeight TEXCOORD8;
+                #endif
+
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -112,7 +117,8 @@ Shader "GF2/GF2UberShaderTrans"
                 float _EmissiveIntensity;
 
                 float4 _FinalTint;
-            float4 _GFFrameStateColor;
+                float4 _GFFrameStateColor;
+                float _GFFrameStateEnable;
             CBUFFER_END
 
 
@@ -131,6 +137,10 @@ Shader "GF2/GF2UberShaderTrans"
                 output.shadowCoord = TransformWorldToShadowCoord(TransformObjectToWorld(input.positionOS));
                 output.fog = ComputeFogFactor(output.positionCS.z);
 
+
+                #ifdef GF_TRANPARENT
+                output.frameStateWeight = (1 - _GFFrameStateEnable < .01)？1 - ((sin(_Time.y * 5) + 1) * .35 + .2):0;
+                #endif
 
                 return output;
             }
@@ -202,7 +212,7 @@ Shader "GF2/GF2UberShaderTrans"
 
                 float3 h = normalize(view + mainLight.direction);
                 float nl = max(dot(normal, mainLight.direction), 0), nh = max(dot(normal, h), 0), vh = max(
-                                          dot(view, h), 0);
+                                                                                  dot(view, h), 0);
                 float nv = min(max(dot(normal, view), 0) + .00001, 1);
 
                 float D = PBR_D(nh, roughness);
@@ -273,19 +283,21 @@ Shader "GF2/GF2UberShaderTrans"
                     float3 direction = normalize(
                         sign(viewX) * float3(UNITY_MATRIX_I_V[0][0],UNITY_MATRIX_I_V[1][0],UNITY_MATRIX_I_V[2][0]));
                     ab.x = SAMPLE_TEXTURE2D_LOD(_RampMapTex, sampler_RampMapTex,
-                                              float2(ab.x*saturate(dot(normal,direction)),.625), 0).r;
+                    float2(ab.x*saturate(dot(normal,direction)),.625), 0).r;
                 }
 
                 float4 cube = SAMPLE_TEXTURECUBE_LOD(unity_SpecCube0, samplerunity_SpecCube0, reflect(-view,normal),
-                                                           roughness*6);
+                                                            roughness*6);
 
                 float alpha = max(1 + unity_SpecCube0_HDR.w * (cube.a - 1), 0);
                 float decode = exp2(log2(alpha) * unity_SpecCube0_HDR.y) * unity_SpecCube0_HDR.x;
                 float3 cubeColor = cube.rgb * decode * (f0 * ab.y + ab.x);
-                cubeColor += rgb_2_hue(baseColor) * _EmissiveIntensity * rmo.a;
+                cubeColor += baseColor.rgb * _EmissiveIntensity * rmo.a;
 
+                float3 FinalColor = diffuseColorIndirect + diffuseColorMainLight + cubeColor;
 
-                float3 FinalColor = diffuseColorIndirect + diffuseColorMainLight;
+                FinalColor = FinalColor * _FinalTint.rgb;
+
 
                 float2 octNormal = EncodeOctahedronNormal(input.normalWS);
 
