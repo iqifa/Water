@@ -20,8 +20,8 @@ Shader "GF2/GF2UberShaderTrans"
         _PreMulAlpha("_PreMulAlpha",Float)=0
         _UseGIFlatten("_UseGIFlatten",Float)=0
         _EmissiveIntensity("_EmissiveIntensity",Float)=0
-        _FinalTint("_FinalTint",Color)="white"{}
-        _GFFrameStateColor("_GFFrameStateColor",Color)="white"{}
+        _FinalTint("_FinalTint",Color)=(1,1,1,1)
+        _GFFrameStateColor("_GFFrameStateColor",Color)=(1,1,1,1)
         _GFFrameStateEnable("_GFFrameStateEnable",Float)=0
 
     }
