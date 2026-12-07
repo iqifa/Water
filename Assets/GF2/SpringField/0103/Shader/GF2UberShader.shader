@@ -9,12 +9,15 @@ Shader "GF2/GF2UberShader"
         _BloomWeightParam("_BloomWeightParam",Float)=0
         _RMOTex("_RMOTex",2D)="white"{}
         _RampMapTex("_RampMapTex",2D)="white"{}
+        _EmissiveIntensity("_EmissiveIntensity",Float)=0
+        _FinalTint("_FinalTint",Color)=(1,1,1,1)
 
 
 
         [Toggle]_Test("_Test",Float)=0
         [Toogle]_AnisotropicSpecular("_AnisotropicSpecular",Float)=0
-
+        [Toogle]_UseGIFlatten("_UseGIFlatten",Float)=0
+        [Toogle]_UseSpecularUV2("_UseSpecularUV2",Float)=0
     }
     SubShader
     {
@@ -52,7 +55,7 @@ Shader "GF2/GF2UberShader"
 
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
-            #include "GF2Light_Core.hlsl"
+            // #include "GF2Light_Core.hlsl"
 
 
             struct GFAttributes
@@ -103,6 +106,11 @@ Shader "GF2/GF2UberShader"
                 half _BloomWeightParam;
                 float _Test;
                 float _AnisotropicSpecular;
+                float _UseGIFlatten;
+                float _EmissiveIntensity;
+                float4 _FinalTint;
+                float _GFRole;
+                float _UseSpecularUV2;
             CBUFFER_END
 
 
@@ -157,26 +165,25 @@ Shader "GF2/GF2UberShader"
                 return n.xy * 0.5 + 0.5;
             }
 
-            GFOut frag(GFVaryings input)
+            GFOut frag(GFVaryings input,FRONT_FACE_TYPE face :FRONT_FACE_SEMANTIC)
             {
                 GFOut output;
                 float4 baseColor = SAMPLE_TEXTURE2D(_AlbedoTex, sampler_AlbedoTex, input.uv);
+                float4 packedNormal = SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, input.uv);
+                float4 rmo = SAMPLE_TEXTURE2D(_RMOTex, sampler_RMOTex, input.uv);
+
                 //Clip
 
 
-                //顶点数据
-                float3 n = normalize(input.normalWS) * (_front ? 1 : -1);
-
-                float4 packedNormal = SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, input.uv);
-
-                float2 xy = float2(packedNormal.r * packedNormal.a, 1 - packedNormal.g) * 2 - 1;
-
-                float z = sqrt(1 - min(dot(xy, xy), 1));
-                float3 t = normalize(input.tangentWS.xyz);
-
-
-                float3 b = cross(normalize(input.normalWS), t) * input.tangentWS.w;
-                float3 Normal = normalize(t * xy.x + b * xy.y + n * z);
+                bool _Front = IS_FRONT_VFACE(face, true, false);
+                float3 vertexNormal = normalize(input.normalWS) * (_Front ? 1 : -1);
+                {
+                    float2 xy = float2(packedNormal.r * packedNormal.a, 1 - packedNormal.g) * 2 - 1;
+                    float z = sqrt(1 - min(dot(xy, xy), 1));
+                    float3 t = normalize(input.tangentWS.xyz);
+                    float3 b = cross(normalize(input.normalWS), t) * input.tangentWS.w;
+                    vertexNormal = normalize(t * xy.x + b * xy.y + vertexNormal * z);
+                }
                 float3 view = SafeNormalize(GetWorldSpaceViewDir(input.positionWS));
 
 
@@ -185,20 +192,17 @@ Shader "GF2/GF2UberShader"
 
                 if (_AnisotropicSpecular > 0.5)
                 {
-                    
                 }
 
-
-                float4 rmo = SAMPLE_TEXTURE2D(_RMOTex, sampler_RMOTex, input.uv);
                 float roughness = max(rmo.r, 0.02);
                 float3 diffuse = baseColor.rgb * (1 - rmo.g), f0 = lerp(float3(0.04, 0.04, 0.04), baseColor.rgb, rmo.g);
 
 
                 float3 halfDir = SafeNormalize(view + mainLight.direction);
-                float nl = saturate(dot(Normal, mainLight.direction));
-                float nh = saturate(dot(Normal, halfDir)), vh = saturate(dot(view, halfDir)), lh = saturate(
-                          dot(mainLight.direction, halfDir));
-                float nv = min(saturate(dot(Normal, view)) + 0.00001, 1);
+                float nl = saturate(dot(vertexNormal, mainLight.direction));
+                float nh = saturate(dot(vertexNormal, halfDir)), vh = saturate(dot(view, halfDir)), lh = saturate(
+                                                                  dot(mainLight.direction, halfDir));
+                float nv = min(saturate(dot(vertexNormal, view)) + 0.00001, 1);
 
 
                 float V = PBR_V(nv, nl, roughness);
@@ -212,20 +216,87 @@ Shader "GF2/GF2UberShader"
                 float3 spec = (D * V * fresnel).xxx;
 
 
-                float3 diffuse_stren = nl * mainLight.shadowAttenuation;
+                float3 mainLight_stren = nl * mainLight.shadowAttenuation;
                 if (_UseRamp > 0.5)
                 {
                     float peak = PBR_D(1, roughness) * PBR_V(vh, lh, roughness);
                     spec = SAMPLE_TEXTURE2D_LOD(_RampMapTex, sampler_RampMapTex,
-                                                float2(saturate(D*V/max(peak,1e-8)),0.375),
-                                                0).rgb * peak * fresnel;
-                    diffuse_stren = SAMPLE_TEXTURE2D_LOD(_RampMapTex, sampler_RampMapTex,
-                   float2(nl,0.125), 0).rgb;
+                           float2(saturate(D*V/max(peak,1e-8)),0.375),
+                           0).rgb * peak * fresnel;
+                    mainLight_stren = SAMPLE_TEXTURE2D_LOD(_RampMapTex, sampler_RampMapTex,
+                                              float2(nl,0.125), 0).rgb;
                 }
-                float3 PBR_Color = (diffuse + f0 * clamp(spec, 0, 10)) * diffuse_stren * mainLight.color * mainLight.
+                float3 PBRMainLight_Color = (diffuse + f0 * clamp(spec, 0, 10)) * mainLight_stren * mainLight.color *
+                    mainLight.
                     distanceAttenuation;
 
-                output.rt0_HDRColor = float4(PBR_Color, 1.0);
+                float3 PBRLocalLight_Color;
+                {
+                    float4 p = float4(vertexNormal, 1), q = vertexNormal.yzzx * vertexNormal.xyzz;
+                    float3 sh = float3(dot(unity_SHAr, p), dot(unity_SHAg, p), dot(unity_SHAb, p))
+                        + float3(dot(unity_SHBr, q), dot(unity_SHBg, q), dot(unity_SHBb, q)) + unity_SHC.rgb * (
+                            vertexNormal.x
+                            * vertexNormal.x - vertexNormal.y * vertexNormal.y);
+
+
+                    if (_UseGIFlatten <= 0)
+                        PBRLocalLight_Color = max(0, sh);
+                    else
+                    {
+                        float3 positive = max(sh, .001);
+                        float3 constantPart = float3(unity_SHAr.w, unity_SHAg.w, unity_SHAb.w)
+                            + float3(unity_SHBr.z, unity_SHBg.z, unity_SHBb.z) * .3333;
+                        const float3 luma = float3(.212673, .715152, .072175);
+                        PBRLocalLight_Color = positive / dot(positive, luma) * dot(constantPart, luma);
+                    }
+                }
+
+
+                float3 IBLColor = float4(0, 0, 0, 1);
+                {
+                    float4 c = roughness * float4(-1, -.0275, -.572, .022) + float4(1, .0425, 1.04, -.04);
+                    float a = min(c.x * c.x, exp2(-9.28 * nv)) * c.x + c.y;
+                    float2 ab = a * float2(1.04, -1.04) + c.wz;
+
+                    if (_UseRamp > 0)
+                    {
+                        float viewX = mul((float3x3)UNITY_MATRIX_V, mainLight.direction).x;
+                        float3 direction = normalize(
+                            sign(viewX) * float3(UNITY_MATRIX_I_V[0][0],UNITY_MATRIX_I_V[1][0],UNITY_MATRIX_I_V[2][0]));
+                        ab.x = SAMPLE_TEXTURE2D_LOD(_RampMapTex, sampler_RampMapTex,
+                                                             float2(ab.x*saturate(dot(vertexNormal,direction
+                                                             )),.625), 0).r;
+                    }
+
+                    float4 cube = SAMPLE_TEXTURECUBE_LOD(unity_SpecCube0, samplerunity_SpecCube0,
+                                            reflect(-view,vertexNormal),
+                                            roughness*6);
+
+                    float alpha = max(1 + unity_SpecCube0_HDR.w * (cube.a - 1), 0);
+                    float decode = exp2(log2(alpha) * unity_SpecCube0_HDR.y) * unity_SpecCube0_HDR.x;
+                    float3 cubeColor = cube.rgb * decode * (f0 * ab.y + ab.x);
+                    cubeColor += baseColor.rgb * _EmissiveIntensity * rmo.a;
+                }
+
+                #if defined(_ADDITIONAL_LIGHTS)
+
+                float3 lightPos = input.positionWS + vertexNormal * 0.005;
+                uint count = GetAdditionalLightsCount();
+                for (uint j = 0; j < count; j++)
+                {
+                    Light extra = GetAdditionalLight(j, lightPos, half4(1, 1, 1, 1));
+                    // diffuseColorIndirect+= pbr light color
+                }
+
+                #endif
+
+
+                float3 finalColor = PBRMainLight_Color + PBRLocalLight_Color + IBLColor;
+
+                finalColor *= _FinalTint.rgb;
+
+
+                output.rt0_HDRColor = float4(finalColor, 1.0);
 
 
                 float2 octNormal = EncodeOctahedronNormal(input.normalWS);
