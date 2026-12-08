@@ -56,4 +56,5 @@ CBUFFER_START(UnityPerMaterial)
     float4 _FinalTint;
     float _GFRole;
     float _UseSpecularUV2;
+    float _GFUseHeadBasis;
 CBUFFER_END
